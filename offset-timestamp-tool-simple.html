@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>精确多时区时间戳计算器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap');
+
+        body {
+            font-family: 'Noto Sans SC', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .font-mono {
+            font-family: 'Roboto Mono', monospace;
+        }
+        /* 隐藏数字输入框的箭头 */
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+        /* 弹窗过渡动画 */
+        .fade-enter-active,
+        .fade-leave-active {
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+        .fade-enter-from,
+        .fade-leave-to {
+            opacity: 0;
+            transform: translate(-50%, -20px); /* 向上位移一点 */
+        }
+    </style>
+</head>
+<body>
+<div id="app" class="min-h-screen p-4 md:p-8 relative">
+    <!-- 全局提示弹窗 (Toast) -->
+    <transition name="fade">
+        <div v-if="toast.visible" class="fixed top-8 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-2.5 rounded-full shadow-lg z-50 flex items-center space-x-2 pointer-events-none">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
+            </svg>
+            <span class="font-medium text-sm">{{ toast.message }}</span>
+        </div>
+    </transition>
+
+    <div class="max-w-6xl mx-auto space-y-6">
+
+        <!-- 顶部标题 -->
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-800">精确多时区时间戳计算器</h1>
+            <p class="text-gray-500 mt-2 text-sm">基于 Intl API 的高精度边界计算 | 支持 DST 自动修正</p>
+        </header>
+
+        <!-- 全局控制面板 -->
+        <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+                <!-- 1. 时区选择 -->
+                <div class="space-y-2">
+                    <label for="timezoneSelect" class="block text-sm font-medium text-gray-700">目标时区 (Timezone)</label>
+                    <select id="timezoneSelect" v-model="settings.timezone" class="w-full border-gray-300 border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-gray-50">
+                        <option value="UTC">UTC (Coordinated Universal Time)</option>
+                        <option value="Asia/Shanghai">Asia/Shanghai (中国标准时间)</option>
+                        <option value="Asia/Tokyo">Asia/Tokyo (日本标准时间)</option>
+                        <option value="America/New_York">America/New_York (美东时间)</option>
+                        <option value="America/Los_Angeles">America/Los_Angeles (美西时间)</option>
+                        <option value="Europe/London">Europe/London (英国时间)</option>
+                    </select>
+                </div>
+
+                <!-- 2. 周起始日 -->
+                <div class="space-y-2">
+                    <label for="weekStartDaySelect" class="block text-sm font-medium text-gray-700">周开始日</label>
+                    <select id="weekStartDaySelect" v-model="settings.weekStart" class="w-full border-gray-300 border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-gray-50">
+                        <option :value="1">周一 (Monday)</option>
+                        <option :value="0">周日 (Sunday)</option>
+                    </select>
+                </div>
+
+                <!-- 3. 单位选择 -->
+                <div class="flex items-center space-x-3 h-full pt-6">
+                    <input type="checkbox" id="timestampUnit" v-model="settings.isMs" class="w-5 h-5 text-blue-600 rounded focus:ring-blue-500 border-gray-300">
+                    <label for="timestampUnit" class="text-gray-700 font-medium select-none cursor-pointer">
+                        使用毫秒级时间戳 (x1000)
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <!-- 主要内容网格 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            <!-- 左侧：当前时间模块 -->
+            <section class="bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col h-full">
+                <div class="p-5 border-b border-gray-100 bg-blue-50 rounded-t-xl flex justify-between items-center">
+                    <div>
+                        <h2 class="text-lg font-bold text-blue-800">当前时间 (Current Time)</h2>
+                        <div class="mt-1 font-mono text-blue-700">
+                            <div class="text-xl font-bold tracking-tight">
+                                {{ formatTimeNoMs(currentTimestamp, settings.timezone) }}
+                            </div>
+                            <div class="text-xs text-blue-500 mt-1 flex items-center space-x-2">
+                                <span class="opacity-75">时间戳:</span>
+                                <span class="font-bold select-all cursor-pointer hover:text-blue-800" @click="copyText(currentTimestamp)" title="点击复制">{{ currentTimestamp }}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <button @click="resetCurrent" class="text-blue-600 hover:text-blue-800 hover:bg-blue-100 p-2 rounded-full transition" title="刷新并重置">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v3.25a1 1 0 11-2 0V13.003a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="p-0 overflow-x-auto flex-grow">
+                    <table class="w-full text-sm text-left">
+                        <thead class="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                        <tr>
+                            <th class="px-4 py-3 w-16">类型</th>
+                            <th class="px-4 py-3 w-32">偏移</th>
+                            <th class="px-4 py-3">开始时间 (00:00:00)</th>
+                            <th class="px-4 py-3">结束时间 (23:59:59)</th>
+                        </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                        <tr v-for="(row, key) in currentRows" :key="key" class="hover:bg-gray-50 transition-colors">
+                            <td class="px-4 py-3 font-medium text-gray-900">{{ row.label }}</td>
+                            <td class="px-4 py-3">
+                                <offset-input v-model="currentOffsets[key]"></offset-input>
+                            </td>
+                            <td class="px-4 py-3">
+                                <time-display :ts="row.startTs" :settings="settings"></time-display>
+                            </td>
+                            <td class="px-4 py-3">
+                                <time-display :ts="row.endTs" :settings="settings"></time-display>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 右侧：指定时间模块 -->
+            <section class="bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col h-full">
+                <div class="p-5 border-b border-gray-100 bg-green-50 rounded-t-xl space-y-3">
+                    <div class="flex justify-between items-start">
+                        <h2 class="text-lg font-bold text-green-800">指定时间 (Custom Time)</h2>
+                        <button @click="resetCustom" class="text-green-600 hover:text-green-800 hover:bg-green-100 p-2 rounded-full transition" title="重置偏移">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                                <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v3.25a1 1 0 11-2 0V13.003a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+                            </svg>
+                        </button>
+                    </div>
+
+                    <!-- 输入控件组 -->
+                    <div class="flex space-x-2">
+                        <select id="inputTypeSelect" v-model="customInputType" class="w-1/3 text-sm border-gray-300 border rounded px-2 py-1.5 outline-none focus:border-green-500">
+                            <option value="datetime-local">日期时间</option>
+                            <option value="timestamp">时间戳</option>
+                        </select>
+                        <div class="relative flex-grow">
+                            <input
+                                    id="unifiedCustomInput"
+                                    v-if="customInputType === 'datetime-local'"
+                                    type="datetime-local"
+                                    v-model="customInputValue"
+                                    step="1"
+                                    class="w-full text-sm border-gray-300 border rounded px-3 py-1.5 outline-none focus:border-green-500 font-mono"
+                            >
+                            <input
+                                    id="unifiedCustomInput"
+                                    v-else
+                                    type="number"
+                                    v-model="customInputValue"
+                                    placeholder="输入时间戳 (ms)"
+                                    class="w-full text-sm border-gray-300 border rounded px-3 py-1.5 outline-none focus:border-green-500 font-mono"
+                            >
+                        </div>
+                        <button @click="parseCustomInput" class="bg-green-600 text-white px-4 py-1.5 rounded text-sm hover:bg-green-700 transition shadow-sm">
+                            计算
+                        </button>
+                    </div>
+                    <div class="text-xs text-green-700 font-mono h-4 overflow-hidden">
+                        解析结果: {{ formatDisplayTime(customTimestamp, settings.timezone) }}
+                    </div>
+                </div>
+
+                <div class="p-0 overflow-x-auto flex-grow">
+                    <table class="w-full text-sm text-left">
+                        <thead class="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                        <tr>
+                            <th class="px-4 py-3 w-16">类型</th>
+                            <th class="px-4 py-3 w-32">偏移</th>
+                            <th class="px-4 py-3">开始时间 (00:00:00)</th>
+                            <th class="px-4 py-3">结束时间 (23:59:59)</th>
+                        </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                        <tr v-for="(row, key) in customRows" :key="key" class="hover:bg-gray-50 transition-colors">
+                            <td class="px-4 py-3 font-medium text-gray-900">{{ row.label }}</td>
+                            <td class="px-4 py-3">
+                                <offset-input v-model="customOffsets[key]" color-theme="green"></offset-input>
+                            </td>
+                            <td class="px-4 py-3">
+                                <time-display :ts="row.startTs" :settings="settings" color="text-green-700"></time-display>
+                            </td>
+                            <td class="px-4 py-3">
+                                <time-display :ts="row.endTs" :settings="settings" color="text-green-700"></time-display>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+        </div>
+
+        <footer class="text-center text-gray-400 text-xs mt-8">
+            <p>时间边界已修正为 00:00:00.000 至 23:59:59.999</p>
+        </footer>
+    </div>
+</div>
+
+<!-- 新增组件：带加减按钮的输入框 -->
+<script type="text/x-template" id="offset-input-template">
+    <div class="flex items-center border rounded bg-white w-28 shadow-sm transition-colors"
+         :class="colorTheme === 'green' ? 'border-green-200 focus-within:border-green-500 focus-within:ring-1 focus-within:ring-green-500' : 'border-gray-300 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500'">
+        <button
+                @click="$emit('update:modelValue', modelValue - 1)"
+                class="px-2 py-1 text-gray-500 hover:bg-gray-100 focus:outline-none border-r border-transparent transition-colors"
+                type="button"
+                title="-1"
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        <input
+                type="number"
+                :value="modelValue"
+                @input="$emit('update:modelValue', Number($event.target.value))"
+                class="w-full px-1 py-1 text-center text-gray-700 focus:outline-none appearance-none bg-transparent text-sm"
+        >
+        <button
+                @click="$emit('update:modelValue', modelValue + 1)"
+                class="px-2 py-1 text-gray-500 hover:bg-gray-100 focus:outline-none border-l border-transparent transition-colors"
+                type="button"
+                title="+1"
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+            </svg>
+        </button>
+    </div>
+</script>
+
+<!-- 单个 Vue 组件：时间显示单元格 -->
+<script type="text/x-template" id="time-display-template">
+    <div class="flex flex-col space-y-0.5">
+        <div class="font-mono font-bold select-all cursor-pointer" :class="color || 'text-blue-700'" @click="copy(displayTs)" title="点击复制时间戳">
+            {{ displayTs }}
+        </div>
+        <div class="text-xs text-gray-400 truncate w-full font-mono select-all" :title="displayDate">
+            {{ displayDate }}
+        </div>
+    </div>
+</script>
+
+<script>
+    const { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, provide, inject } = Vue;
+
+    // --- 核心计算工具函数 (Core Logic) ---
+
+    // 1. 将任意时间戳根据时区转换为该时区的年、月、日、周几对象
+    function getParts(ts, timezone) {
+        const formatter = new Intl.DateTimeFormat('en-US', {
+            timeZone: timezone,
+            year: 'numeric', month: 'numeric', day: 'numeric',
+            hour: 'numeric', minute: 'numeric', second: 'numeric',
+            weekday: 'short', hour12: false
+        });
+        const parts = formatter.formatToParts(new Date(ts));
+        const get = (type) => parts.find(p => p.type === type)?.value;
+        return {
+            year: parseInt(get('year')),
+            month: parseInt(get('month')), // 1-12
+            day: parseInt(get('day')),
+            hour: parseInt(get('hour')),   // 新增
+            minute: parseInt(get('minute')), // 新增
+            weekday: get('weekday')
+        };
+    }
+
+    // 2. 根据年月日（墙钟时间）查找在特定时区的绝对 UTC 时间戳
+    // ... (保持不变)
+    function getTimestampForWallTime(year, month, day, hour, minute, second, timezone) {
+        // ... (保持不变)
+        // 初始猜测：假设它是 UTC
+        let guess = Date.UTC(year, month - 1, day, hour, minute, second);
+
+        // 最大迭代次数，防止死循环（通常 2 次即可收敛）
+        for (let i = 0; i < 5; i++) {
+            const parts = getParts(guess, timezone);
+            // 目标墙钟时间
+            const targetMs = Date.UTC(year, month - 1, day, hour, minute, second);
+            // 当前猜测在目标时区下表现出的墙钟时间
+            const actualMs = Date.UTC(parts.year, parts.month - 1, parts.day, parseInt(parts.weekday ? 0 : 0) || 0, parts.hour, parts.minute)
+                // + (parts.hour || 0) * 3600000; // 旧逻辑简化了，现在我们需要精确到分
+            ;
+
+            // 实际上我们可以简化比较逻辑：直接格式化回来比较字符串，或者利用 UTC 差值
+            // 之前的简化逻辑只对比了小时，现在有了 minute，我们可以更精确计算 diff
+            // 重新构建 actual wall time based on parts:
+            const wallTimeOfGuess = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0); // 忽略秒差异以便收敛
+
+            const diff = targetMs - wallTimeOfGuess;
+
+            if (Math.abs(diff) < 1000) {
+                return guess; // 误差小于 1秒，认为收敛
+            }
+
+            guess += diff;
+        }
+        return guess;
+    }
+
+    // 新增：获取分钟起始
+    function getStartOfMinute(ts, timezone, minuteOffset = 0) {
+        const parts = getParts(ts, timezone);
+        // 墙钟时间计算
+        const baseDate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0));
+        baseDate.setUTCMinutes(baseDate.getUTCMinutes() + minuteOffset);
+
+        return getTimestampForWallTime(
+            baseDate.getUTCFullYear(),
+            baseDate.getUTCMonth() + 1,
+            baseDate.getUTCDate(),
+            baseDate.getUTCHours(),
+            baseDate.getUTCMinutes(),
+            0,
+            timezone
+        );
+    }
+
+    // 新增：获取小时起始
+    function getStartOfHour(ts, timezone, hourOffset = 0) {
+        const parts = getParts(ts, timezone);
+        // 墙钟时间计算
+        const baseDate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, 0, 0));
+        baseDate.setUTCHours(baseDate.getUTCHours() + hourOffset);
+
+        return getTimestampForWallTime(
+            baseDate.getUTCFullYear(),
+            baseDate.getUTCMonth() + 1,
+            baseDate.getUTCDate(),
+            baseDate.getUTCHours(),
+            0, 0,
+            timezone
+        );
+    }
+
+    // 3. 获取某一天的开始时间 (00:00:00.000)
+    function getStartOfDay(ts, timezone, dayOffset = 0) {
+        const parts = getParts(ts, timezone);
+        // 利用 Date 对象处理日期的加减（会自动处理月份/年份进位）
+        // 但我们需要在“墙钟时间”概念上加减，而不是物理时间戳加减（因为一天不一定是24h）
+        const baseDate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+        baseDate.setUTCDate(baseDate.getUTCDate() + dayOffset);
+
+        return getTimestampForWallTime(
+            baseDate.getUTCFullYear(),
+            baseDate.getUTCMonth() + 1,
+            baseDate.getUTCDate(),
+            0, 0, 0,
+            timezone
+        );
+    }
+
+    // ... (getStartOfWeek, getStartOfMonth, getStartOfYear 保持不变)
+    function getStartOfWeek(ts, timezone, weekOffset = 0, weekStartDay = 1) {
+        const todayStart = getStartOfDay(ts, timezone, 0);
+        const formatter = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' });
+        const dayStr = formatter.format(new Date(todayStart));
+        const map = { 'Sun': 0, 'Mon': 1, 'Tue': 2, 'Wed': 3, 'Thu': 4, 'Fri': 5, 'Sat': 6 };
+        const currentDay = map[dayStr];
+        let diff = currentDay - weekStartDay;
+        if (diff < 0) diff += 7;
+        const totalDayOffset = -(diff) + (weekOffset * 7);
+        return getStartOfDay(ts, timezone, totalDayOffset);
+    }
+
+    function getStartOfMonth(ts, timezone, monthOffset = 0) {
+        const parts = getParts(ts, timezone);
+        const baseDate = new Date(Date.UTC(parts.year, parts.month - 1 + monthOffset, 1));
+        return getTimestampForWallTime(
+            baseDate.getUTCFullYear(),
+            baseDate.getUTCMonth() + 1,
+            1, 0, 0, 0, timezone
+        );
+    }
+
+    function getStartOfYear(ts, timezone, yearOffset = 0) {
+        const parts = getParts(ts, timezone);
+        const baseDate = new Date(Date.UTC(parts.year + yearOffset, 0, 1));
+        return getTimestampForWallTime(
+            baseDate.getUTCFullYear(),
+            1, 1, 0, 0, 0, timezone
+        );
+    }
+
+    // ... (TimeDisplay, OffsetInput 组件保持不变)
+    const TimeDisplay = {
+        template: '#time-display-template',
+        props: ['ts', 'settings', 'color'],
+        setup(props) {
+            const showToast = inject('showToast');
+
+            const displayTs = computed(() => {
+                if (!props.ts) return '-';
+                return props.settings.isMs
+                    ? props.ts
+                    : Math.floor(props.ts / 1000);
+            });
+
+            const displayDate = computed(() => {
+                if (!props.ts) return '-';
+                return new Intl.DateTimeFormat('zh-CN', {
+                    timeZone: props.settings.timezone,
+                    year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit',
+                    hour12: false
+                }).format(new Date(props.ts)).replace(/\//g, '-');
+            });
+
+            const copy = (text) => {
+                const el = document.createElement('textarea');
+                el.value = text.toString();
+                el.setAttribute('readonly', '');
+                el.style.position = 'absolute';
+                el.style.left = '-9999px';
+                document.body.appendChild(el);
+                el.select();
+                try {
+                    document.execCommand('copy');
+                    if (showToast) showToast(`已复制: ${text}`);
+                } catch (err) {
+                    if (showToast) showToast('复制失败');
+                }
+                document.body.removeChild(el);
+            }
+
+            return { displayTs, displayDate, copy };
+        }
+    };
+
+    const OffsetInput = {
+        template: '#offset-input-template',
+        props: ['modelValue', 'colorTheme'],
+        emits: ['update:modelValue']
+    };
+
+    // 主应用
+    createApp({
+        components: { TimeDisplay, OffsetInput },
+        setup() {
+            // 状态
+            const settings = reactive({
+                timezone: 'Asia/Shanghai',
+                weekStart: 1,
+                isMs: true
+            });
+
+            // Toast
+            const toast = reactive({ visible: false, message: '' });
+            let toastTimer = null;
+            const showToast = (msg) => {
+                toast.message = msg;
+                toast.visible = true;
+                if (toastTimer) clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => { toast.visible = false; }, 2000);
+            };
+            provide('showToast', showToast);
+
+            const copyText = (text) => {
+                // Reuse copy logic simplified
+                const el = document.createElement('textarea');
+                el.value = text.toString();
+                el.setAttribute('readonly', '');
+                el.style.position = 'absolute';
+                el.style.left = '-9999px';
+                document.body.appendChild(el);
+                el.select();
+                try { document.execCommand('copy'); showToast(`已复制: ${text}`); } catch (err) {}
+                document.body.removeChild(el);
+            };
+
+            // --- 当前时间模块 ---
+            const currentTimestamp = ref(Date.now());
+            // 新增 minute, hour 初始化
+            const currentOffsets = reactive({ minute: 0, hour: 0, day: 0, week: 0, month: 0, year: 0 });
+            let timer = null;
+
+            // --- 指定时间模块 ---
+            const customInputType = ref('timestamp');
+            const customInputValue = ref('');
+            const customTimestamp = ref(Date.now());
+            // 新增 minute, hour 初始化
+            const customOffsets = reactive({ minute: 0, hour: 0, day: 0, week: 0, month: 0, year: 0 });
+
+            onMounted(() => {
+                timer = setInterval(() => {
+                    currentTimestamp.value = Date.now();
+                }, 1000);
+                resetCustomInput();
+            });
+
+            onUnmounted(() => {
+                if (timer) clearInterval(timer);
+                if (toastTimer) clearTimeout(toastTimer);
+            });
+
+            const formatDisplayTime = (ts, tz) => {
+                return new Intl.DateTimeFormat('zh-CN', {
+                    timeZone: tz,
+                    year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit',
+                    hour12: false,
+                    fractionalSecondDigits: 3
+                }).format(new Date(ts)).replace(/\//g, '-');
+            };
+
+            const formatTimeNoMs = (ts, tz) => {
+                return new Intl.DateTimeFormat('zh-CN', {
+                    timeZone: tz,
+                    year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit',
+                    hour12: false
+                }).format(new Date(ts)).replace(/\//g, '-');
+            };
+
+            // 计算行生成器
+            const generateRows = (baseTs, offsets) => {
+                const tz = settings.timezone;
+                const ws = settings.weekStart;
+
+                // 1. 分钟
+                const minStart = getStartOfMinute(baseTs, tz, offsets.minute);
+                const minEnd = getStartOfMinute(baseTs, tz, offsets.minute + 1) - 1;
+
+                // 2. 小时
+                const hourStart = getStartOfHour(baseTs, tz, offsets.hour);
+                const hourEnd = getStartOfHour(baseTs, tz, offsets.hour + 1) - 1;
+
+                // 3. 当天
+                const dayStart = getStartOfDay(baseTs, tz, offsets.day);
+                const dayEnd = getStartOfDay(baseTs, tz, offsets.day + 1) - 1;
+
+                // 4. 当周
+                const weekStart = getStartOfWeek(baseTs, tz, offsets.week, ws);
+                const weekEnd = getStartOfWeek(baseTs, tz, offsets.week + 1, ws) - 1;
+
+                // 5. 当月
+                const monthStart = getStartOfMonth(baseTs, tz, offsets.month);
+                const monthEnd = getStartOfMonth(baseTs, tz, offsets.month + 1) - 1;
+
+                // 6. 当年
+                const yearStart = getStartOfYear(baseTs, tz, offsets.year);
+                const yearEnd = getStartOfYear(baseTs, tz, offsets.year + 1) - 1;
+
+                return {
+                    minute: { label: '分 (Minute)', startTs: minStart, endTs: minEnd },
+                    hour: { label: '时 (Hour)', startTs: hourStart, endTs: hourEnd },
+                    day: { label: '天 (Day)', startTs: dayStart, endTs: dayEnd },
+                    week: { label: '周 (Week)', startTs: weekStart, endTs: weekEnd },
+                    month: { label: '月 (Month)', startTs: monthStart, endTs: monthEnd },
+                    year: { label: '年 (Year)', startTs: yearStart, endTs: yearEnd },
+                };
+            };
+
+            const currentRows = computed(() => generateRows(currentTimestamp.value, currentOffsets));
+            const customRows = computed(() => generateRows(customTimestamp.value, customOffsets));
+
+            const resetCurrent = () => {
+                currentTimestamp.value = Date.now();
+                Object.keys(currentOffsets).forEach(k => currentOffsets[k] = 0);
+            };
+
+            const resetCustomInput = () => {
+                const now = new Date();
+                if (customInputType.value === 'datetime-local') {
+                    const localIso = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString().slice(0, 19);
+                    customInputValue.value = localIso;
+                } else {
+                    customInputValue.value = now.getTime();
+                }
+                customTimestamp.value = now.getTime();
+            };
+
+            const resetCustom = () => {
+                Object.keys(customOffsets).forEach(k => customOffsets[k] = 0);
+                parseCustomInput();
+            };
+
+            const parseCustomInput = () => {
+                let ts;
+                if (customInputType.value === 'datetime-local') {
+                    ts = new Date(customInputValue.value).getTime();
+                } else {
+                    ts = Number(customInputValue.value);
+                }
+                if (!isNaN(ts)) {
+                    customTimestamp.value = ts;
+                }
+            };
+
+            watch(customInputType, () => {
+                customInputValue.value = '';
+                if (customInputType.value === 'datetime-local') {
+                    const d = new Date(customTimestamp.value);
+                    const localIso = new Date(d.getTime() - (d.getTimezoneOffset() * 60000)).toISOString().slice(0, 19);
+                    customInputValue.value = localIso;
+                } else {
+                    customInputValue.value = customTimestamp.value;
+                }
+            });
+
+            return {
+                settings,
+                currentTimestamp,
+                currentOffsets,
+                currentRows,
+                resetCurrent,
+                formatDisplayTime,
+                formatTimeNoMs,
+                copyText,
+
+                customInputType,
+                customInputValue,
+                customTimestamp,
+                customOffsets,
+                customRows,
+                parseCustomInput,
+                resetCustom,
+                toast
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
